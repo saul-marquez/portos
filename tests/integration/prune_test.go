@@ -37,7 +37,7 @@ func TestPruneIdempotent(t *testing.T) {
 
 func TestPruneKeepsActive(t *testing.T) {
 	dir := t.TempDir()
-	runDir(t, dir, "lease", "--app", "myapp", "--id", "web")
+	runDir(t, dir, "lease", "--app", "myapp", "--service", "web")
 	runDir(t, dir, "prune")
 
 	stdout, _, _ := runDir(t, dir, "list")

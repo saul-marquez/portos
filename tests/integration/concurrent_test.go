@@ -26,7 +26,7 @@ func TestConcurrentLease_NoDuplicatePorts(t *testing.T) {
 			cmd := exec.Command(portosPath,
 				"lease",
 				"--app", "concurrent",
-				"--id", strconv.Itoa(i),
+				"--service", strconv.Itoa(i),
 			)
 			cmd.Env = append(os.Environ(), "PORTOS_STATE_DIR="+dir)
 			out, err := cmd.Output()

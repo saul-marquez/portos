@@ -9,7 +9,7 @@ import (
 )
 
 func TestLeaseBasic(t *testing.T) {
-	stdout, _, code := run(t, "lease", "--app", "myapp", "--id", "web")
+	stdout, _, code := run(t, "lease", "--app", "myapp", "--service", "web")
 	if code != 0 {
 		t.Fatalf("exit %d, stderr: %s", code, stdout)
 	}
@@ -24,8 +24,8 @@ func TestLeaseBasic(t *testing.T) {
 
 func TestLeaseIdempotent(t *testing.T) {
 	dir := t.TempDir()
-	stdout1, _, _ := runDir(t, dir, "lease", "--app", "myapp", "--id", "web")
-	stdout2, _, _ := runDir(t, dir, "lease", "--app", "myapp", "--id", "web")
+	stdout1, _, _ := runDir(t, dir, "lease", "--app", "myapp", "--service", "web")
+	stdout2, _, _ := runDir(t, dir, "lease", "--app", "myapp", "--service", "web")
 	if stdout1 != stdout2 {
 		t.Errorf("second call returned %s, want %s", stdout2, stdout1)
 	}
@@ -33,8 +33,8 @@ func TestLeaseIdempotent(t *testing.T) {
 
 func TestLeaseDifferentIDs(t *testing.T) {
 	dir := t.TempDir()
-	s1, _, _ := runDir(t, dir, "lease", "--app", "myapp", "--id", "web")
-	s2, _, _ := runDir(t, dir, "lease", "--app", "myapp", "--id", "db")
+	s1, _, _ := runDir(t, dir, "lease", "--app", "myapp", "--service", "web")
+	s2, _, _ := runDir(t, dir, "lease", "--app", "myapp", "--service", "db")
 	if s1 == s2 {
 		t.Errorf("different IDs should get different ports, both got %s", s1)
 	}
@@ -42,7 +42,7 @@ func TestLeaseDifferentIDs(t *testing.T) {
 
 func TestLeasePermanent(t *testing.T) {
 	dir := t.TempDir()
-	runDir(t, dir, "lease", "--app", "myapp", "--id", "web", "--permanent")
+	runDir(t, dir, "lease", "--app", "myapp", "--service", "web", "--permanent")
 	// List should show permanent
 	stdout, _, _ := runDir(t, dir, "list", "--plain")
 	if !strings.Contains(stdout, "permanent") {
@@ -52,8 +52,8 @@ func TestLeasePermanent(t *testing.T) {
 
 func TestLeaseUpgradeToPermanent(t *testing.T) {
 	dir := t.TempDir()
-	p1, _, _ := runDir(t, dir, "lease", "--app", "myapp", "--id", "web")
-	p2, _, _ := runDir(t, dir, "lease", "--app", "myapp", "--id", "web", "--permanent")
+	p1, _, _ := runDir(t, dir, "lease", "--app", "myapp", "--service", "web")
+	p2, _, _ := runDir(t, dir, "lease", "--app", "myapp", "--service", "web", "--permanent")
 	if p1 != p2 {
 		t.Errorf("upgrade should return same port: %s vs %s", p1, p2)
 	}
@@ -64,28 +64,28 @@ func TestLeaseUpgradeToPermanent(t *testing.T) {
 }
 
 func TestLeaseCustomTTL(t *testing.T) {
-	_, _, code := run(t, "lease", "--app", "myapp", "--id", "web", "--ttl", "48h")
+	_, _, code := run(t, "lease", "--app", "myapp", "--service", "web", "--ttl", "48h")
 	if code != 0 {
 		t.Errorf("expected exit 0, got %d", code)
 	}
 }
 
 func TestLeaseInvalidTTL(t *testing.T) {
-	_, _, code := run(t, "lease", "--app", "myapp", "--id", "web", "--ttl", "0")
+	_, _, code := run(t, "lease", "--app", "myapp", "--service", "web", "--ttl", "0")
 	if code != 2 {
 		t.Errorf("expected exit 2 for --ttl 0, got %d", code)
 	}
 }
 
 func TestLeaseMissingApp(t *testing.T) {
-	_, _, code := run(t, "lease", "--id", "web")
+	_, _, code := run(t, "lease", "--service", "web")
 	if code != 2 {
 		t.Errorf("expected exit 2 for missing --app, got %d", code)
 	}
 }
 
 func TestLeaseInvalidAppName(t *testing.T) {
-	_, _, code := run(t, "lease", "--app", "my app!", "--id", "web")
+	_, _, code := run(t, "lease", "--app", "my app!", "--service", "web")
 	if code != 2 {
 		t.Errorf("expected exit 2 for invalid --app, got %d", code)
 	}
@@ -98,7 +98,7 @@ func TestLeaseReclaimsExpiredPort(t *testing.T) {
 	yaml := "leases:\n- app: myapp\n  id: web\n  port: 3777\n  permanent: false\n  created_at: \"" + past + "\"\n  expires_at: \"" + past + "\"\n"
 	os.WriteFile(dir+"/leases.yaml", []byte(yaml), 0644)
 
-	stdout, _, code := runDir(t, dir, "lease", "--app", "myapp", "--id", "web")
+	stdout, _, code := runDir(t, dir, "lease", "--app", "myapp", "--service", "web")
 	if code != 0 {
 		t.Fatalf("exit %d", code)
 	}

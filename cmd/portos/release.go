@@ -17,23 +17,24 @@ var releaseCmd = &cobra.Command{
 }
 
 var (
-	releaseApp string
-	releaseID  string
+	releaseApp     string
+	releaseService string
 )
 
 func init() {
-	releaseCmd.Flags().StringVar(&releaseApp, "app", "", "App name (required)")
-	releaseCmd.Flags().StringVar(&releaseID, "id", "", "Service ID (required)")
+	releaseCmd.Flags().StringVarP(&releaseApp, "app", "a", "", "App name (required)")
+	releaseCmd.Flags().StringVarP(&releaseService, "service", "s", "", "Service ID (optional; omit to release all services for the app)")
 	rootCmd.AddCommand(releaseCmd)
+}
+
+type releasedEntry struct {
+	id   string
+	port int
 }
 
 func runRelease(_ *cobra.Command, _ []string) error {
 	if releaseApp == "" {
 		fmt.Fprintln(os.Stderr, "error: --app is required")
-		os.Exit(2)
-	}
-	if releaseID == "" {
-		fmt.Fprintln(os.Stderr, "error: --id is required")
 		os.Exit(2)
 	}
 
@@ -48,7 +49,7 @@ func runRelease(_ *cobra.Command, _ []string) error {
 	}
 
 	store := lease.NewStore(cfg.StateDir)
-	var releasedPort int
+	var released []releasedEntry
 
 	err = store.WithLock(func() error {
 		lf, err := store.Load()
@@ -57,13 +58,14 @@ func runRelease(_ *cobra.Command, _ []string) error {
 		}
 		updated := lf.Leases[:0]
 		for _, l := range lf.Leases {
-			if l.App == releaseApp && l.ID == releaseID {
-				releasedPort = l.Port
+			match := l.App == releaseApp && (releaseService == "" || l.ID == releaseService)
+			if match {
+				released = append(released, releasedEntry{id: l.ID, port: l.Port})
 				continue
 			}
 			updated = append(updated, l)
 		}
-		if releasedPort == 0 {
+		if len(released) == 0 {
 			return nil // nothing to remove, idempotent
 		}
 		lf.Leases = updated
@@ -74,8 +76,8 @@ func runRelease(_ *cobra.Command, _ []string) error {
 		os.Exit(1)
 	}
 
-	if releasedPort != 0 {
-		logf("released %s/%s (port %d)", releaseApp, releaseID, releasedPort)
+	for _, r := range released {
+		logf("released %s/%s (port %d)", releaseApp, r.id, r.port)
 	}
 	fmt.Fprint(os.Stdout, "") // ensure stdout is empty
 	return nil

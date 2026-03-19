@@ -18,8 +18,8 @@ func TestListEmpty(t *testing.T) {
 
 func TestListShowsActiveLeases(t *testing.T) {
 	dir := t.TempDir()
-	runDir(t, dir, "lease", "--app", "myapp", "--id", "web")
-	runDir(t, dir, "lease", "--app", "myapp", "--id", "db")
+	runDir(t, dir, "lease", "--app", "myapp", "--service", "web")
+	runDir(t, dir, "lease", "--app", "myapp", "--service", "db")
 
 	stdout, _, _ := runDir(t, dir, "list")
 	if !strings.Contains(stdout, "myapp") {
@@ -53,7 +53,7 @@ func TestListExpiredFlag(t *testing.T) {
 
 func TestListJSON(t *testing.T) {
 	dir := t.TempDir()
-	runDir(t, dir, "lease", "--app", "myapp", "--id", "web")
+	runDir(t, dir, "lease", "--app", "myapp", "--service", "web")
 
 	stdout, _, code := runDir(t, dir, "list", "--json")
 	if code != 0 {
@@ -70,8 +70,8 @@ func TestListJSON(t *testing.T) {
 
 func TestListPlainSortOrder(t *testing.T) {
 	dir := t.TempDir()
-	runDir(t, dir, "lease", "--app", "zapp", "--id", "web")
-	runDir(t, dir, "lease", "--app", "aapp", "--id", "web")
+	runDir(t, dir, "lease", "--app", "zapp", "--service", "web")
+	runDir(t, dir, "lease", "--app", "aapp", "--service", "web")
 
 	stdout, _, _ := runDir(t, dir, "list", "--plain")
 	lines := strings.Split(strings.TrimSpace(stdout), "\n")

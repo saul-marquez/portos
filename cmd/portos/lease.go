@@ -23,14 +23,14 @@ var leaseCmd = &cobra.Command{
 
 var (
 	leaseApp       string
-	leaseID        string
+	leaseService   string
 	leasePermanent bool
 	leaseTTL       time.Duration
 )
 
 func init() {
-	leaseCmd.Flags().StringVar(&leaseApp, "app", "", "App name [a-zA-Z0-9_-], max 64 chars (required)")
-	leaseCmd.Flags().StringVar(&leaseID, "id", "", "Service ID [a-zA-Z0-9_-], max 64 chars (required)")
+	leaseCmd.Flags().StringVarP(&leaseApp, "app", "a", "", "App name [a-zA-Z0-9_-], max 64 chars (required)")
+	leaseCmd.Flags().StringVarP(&leaseService, "service", "s", "", "Service ID [a-zA-Z0-9_-], max 64 chars (required)")
 	leaseCmd.Flags().BoolVar(&leasePermanent, "permanent", false, "No expiry")
 	leaseCmd.Flags().DurationVar(&leaseTTL, "ttl", 0, "Override default TTL for this call (e.g. 48h)")
 	rootCmd.AddCommand(leaseCmd)
@@ -41,16 +41,16 @@ func runLease(cmd *cobra.Command, _ []string) error {
 		fmt.Fprintln(os.Stderr, "error: --app is required")
 		os.Exit(2)
 	}
-	if leaseID == "" {
-		fmt.Fprintln(os.Stderr, "error: --id is required")
+	if leaseService == "" {
+		fmt.Fprintln(os.Stderr, "error: --service is required")
 		os.Exit(2)
 	}
 	if !namePattern.MatchString(leaseApp) {
 		fmt.Fprintf(os.Stderr, "error: --app %q: must match [a-zA-Z0-9_-], max 64 chars\n", leaseApp)
 		os.Exit(2)
 	}
-	if !namePattern.MatchString(leaseID) {
-		fmt.Fprintf(os.Stderr, "error: --id %q: must match [a-zA-Z0-9_-], max 64 chars\n", leaseID)
+	if !namePattern.MatchString(leaseService) {
+		fmt.Fprintf(os.Stderr, "error: --service %q: must match [a-zA-Z0-9_-], max 64 chars\n", leaseService)
 		os.Exit(2)
 	}
 	if !leasePermanent && cmd.Flags().Changed("ttl") && leaseTTL <= 0 {
@@ -83,10 +83,10 @@ func runLease(cmd *cobra.Command, _ []string) error {
 			return err
 		}
 
-		// Capture previous port of this app+id before pruning.
+		// Capture previous port of this app+service before pruning.
 		var prevPort int
 		for _, l := range lf.Leases {
-			if l.App == leaseApp && l.ID == leaseID {
+			if l.App == leaseApp && l.ID == leaseService {
 				if l.IsExpired() {
 					prevPort = l.Port
 				}
@@ -102,7 +102,7 @@ func runLease(cmd *cobra.Command, _ []string) error {
 
 		// Check for live lease.
 		for _, l := range lf.Leases {
-			if l.App == leaseApp && l.ID == leaseID {
+			if l.App == leaseApp && l.ID == leaseService {
 				if leasePermanent && !l.Permanent {
 					l.Permanent = true
 					l.ExpiresAt = nil
@@ -140,7 +140,7 @@ func runLease(cmd *cobra.Command, _ []string) error {
 				if !leasePermanent {
 					assignedExpiresAt = time.Now().UTC().Add(ttl)
 				}
-				lf.Leases = append(lf.Leases, newLease(leaseApp, leaseID, prevPort, leasePermanent, ttl))
+				lf.Leases = append(lf.Leases, newLease(leaseApp, leaseService, prevPort, leasePermanent, ttl))
 				return store.Save(lf)
 			}
 		}
@@ -154,7 +154,7 @@ func runLease(cmd *cobra.Command, _ []string) error {
 		if !leasePermanent {
 			assignedExpiresAt = time.Now().UTC().Add(ttl)
 		}
-		lf.Leases = append(lf.Leases, newLease(leaseApp, leaseID, p, leasePermanent, ttl))
+		lf.Leases = append(lf.Leases, newLease(leaseApp, leaseService, p, leasePermanent, ttl))
 		return store.Save(lf)
 	})
 	if err != nil {
@@ -164,9 +164,9 @@ func runLease(cmd *cobra.Command, _ []string) error {
 
 	fmt.Println(assignedPort)
 	if leasePermanent {
-		logf("leased %s/%s → %d (permanent)", leaseApp, leaseID, assignedPort)
+		logf("leased %s/%s → %d (permanent)", leaseApp, leaseService, assignedPort)
 	} else {
-		logf("leased %s/%s → %d (expires %s)", leaseApp, leaseID, assignedPort, assignedExpiresAt.Local().Format("2006-01-02 15:04"))
+		logf("leased %s/%s → %d (expires %s)", leaseApp, leaseService, assignedPort, assignedExpiresAt.Local().Format("2006-01-02 15:04"))
 	}
 	return nil
 }
