@@ -1,0 +1,40 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: build
+        run: |
+          VERSION=${GITHUB_REF_NAME}
+          LDFLAGS="-X 'github.com/saul-marquez/portos/cmd/portos.version=${VERSION}'"
+          GOOS=linux  GOARCH=amd64 go build -ldflags "${LDFLAGS}" -o portos-linux-amd64  ./cmd/portos
+          GOOS=linux  GOARCH=arm64 go build -ldflags "${LDFLAGS}" -o portos-linux-arm64  ./cmd/portos
+          GOOS=darwin GOARCH=amd64 go build -ldflags "${LDFLAGS}" -o portos-darwin-amd64 ./cmd/portos
+          GOOS=darwin GOARCH=arm64 go build -ldflags "${LDFLAGS}" -o portos-darwin-arm64 ./cmd/portos
+
+      - name: release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            portos-linux-amd64
+            portos-linux-arm64
+            portos-darwin-amd64
+            portos-darwin-arm64
