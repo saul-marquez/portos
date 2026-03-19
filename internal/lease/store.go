@@ -2,6 +2,7 @@
 package lease
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -86,14 +87,18 @@ func (s *Store) withFlock(how int, fn func() error) error {
 }
 
 func flockTimeout(f *os.File, how int, timeout time.Duration) error {
-	done := make(chan error, 1)
-	go func() {
-		done <- unix.Flock(int(f.Fd()), how)
-	}()
-	select {
-	case err := <-done:
-		return err
-	case <-time.After(timeout):
-		return fmt.Errorf("store: lock timeout after %v", timeout)
+	deadline := time.Now().Add(timeout)
+	for {
+		err := unix.Flock(int(f.Fd()), how|unix.LOCK_NB)
+		if err == nil {
+			return nil
+		}
+		if !errors.Is(err, unix.EWOULDBLOCK) {
+			return fmt.Errorf("store: flock: %w", err)
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("store: lock timeout after %v", timeout)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
