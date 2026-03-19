@@ -30,6 +30,8 @@
 - `~/.portos/leases.json.lock` — advisory lock file; held for the duration of any write operation.
 - `~/.portos/config.toml` — user configuration.
 
+The state directory is **auto-created** (`mkdir -p`) on first use if it does not exist. This applies to both `~/.portos/` and any `PORTOS_STATE_DIR` path.
+
 File locking (via `golang.org/x/sys/unix.Flock`) prevents concurrent `portos` invocations from corrupting state. Lock acquisition times out after **5 seconds**; if the lock is not acquired within that window, portos exits with code `1` and a message on stderr. The lock is always released via `defer` on all exit paths, including errors. CGO-free. Human-readable and easy to inspect or back up.
 
 **Supported platforms:** Linux and macOS. Windows is not supported (`unix.Flock` is unavailable on Windows).
@@ -71,12 +73,15 @@ A lease is considered **expired** when `permanent` is false and the current time
 
 ### Config
 
-`~/.portos/config.toml` (always loaded from the state dir):
+`~/.portos/config.toml` is loaded from the resolved state dir. If the file is absent, all values fall back silently to hardcoded defaults:
+
 ```toml
 port_min = 3000
 port_max = 9999
 default_ttl = "24h"
 ```
+
+Config validation at startup: if `port_min > port_max`, exit `1` with an error on stderr before any command runs.
 
 ### `PORTOS_STATE_DIR`
 
@@ -84,7 +89,7 @@ Setting `PORTOS_STATE_DIR` relocates **both** `leases.json` and `config.toml` to
 
 **State directory resolution (high → low):** `PORTOS_STATE_DIR` env var → `~/.portos/`
 
-**Config value resolution:** config values (`port_min`, `port_max`, `default_ttl`) come only from `config.toml` in the resolved state dir. There are no flags that override individual config values (except `--ttl` on `portos lease`; see below).
+**Config value resolution:** config values (`port_min`, `port_max`, `default_ttl`) come only from `config.toml` in the resolved state dir; no flags override them (except `--ttl` on `portos lease`, which overrides `default_ttl` for a single call only).
 
 ## CLI Surface
 
@@ -95,6 +100,8 @@ portos [global flags] <subcommand> [flags]
 ```
 
 ### Global Flags
+
+`--version` is only recognized at the root level (`portos --version`). It is not available on subcommands.
 
 ```
 -h, --help        Show help
@@ -109,39 +116,41 @@ portos [global flags] <subcommand> [flags]
 #### `portos lease`
 
 ```
-portos lease --app <name> --id <id> [--permanent]
+portos lease --app <name> --id <id> [--permanent] [--ttl <duration>]
 ```
 
 | Flag | Type | Required | Notes |
 |---|---|---|---|
 | `--app` | string | yes | App name. Pattern: `[a-zA-Z0-9_-]+`, max 64 chars |
 | `--id` | string | yes | Service ID within app. Same pattern/limit as `--app` |
-| `--permanent` | bool | no | No expiry |
-| `--ttl` | duration | no | Override `default_ttl` for this lease (e.g. `--ttl 48h`). Ignored if `--permanent` is set. |
+| `--permanent` | bool | no | No expiry. Overrides `--ttl` if both are given |
+| `--ttl` | duration | no | Override `default_ttl` for this call (e.g. `--ttl 48h`). Must be > 0; `--ttl 0` or negative → exit `2`. Ignored when `--permanent` is set |
 
 Missing or invalid `--app`/`--id` → exit `2` with usage message on stderr.
 
 **Algorithm:**
-1. Acquire file lock (timeout 5s).
-2. Load leases; prune expired ones (auto-gc, does not write if nothing expired).
-3. If `app+id` has a live lease:
-   - If `--permanent` is passed and the existing lease is not permanent → upgrade to permanent (update `permanent=true`, set `expires_at=null`). Write state.
-   - If `--permanent` is absent and the existing lease is permanent → leave it permanent (do not downgrade). **Skip write** (nothing changed).
-   - Otherwise → renew `expires_at` to `now + TTL` (always resets the window; no staleness check). Write state.
-   - Return the existing port. Release lock.
-4. If `app+id` had an expired lease → note its previous port. Attempt to reclaim it:
+1. Resolve state dir; auto-create if missing. Load and validate config.
+2. Acquire file lock (timeout 5s).
+3. Load leases. **Before pruning**, capture the previous port of the `app+id` pair if it exists (needed for reclaim in step 5). Then prune all expired leases. If any leases were pruned, write state to disk.
+4. If `app+id` has a live lease (was not pruned in step 3):
+   - If `--permanent` is set and lease is not yet permanent → upgrade: set `permanent=true`, `expires_at=null`. Write state.
+   - If `--permanent` is absent and lease is already permanent → no-op; **skip write**.
+   - If `--permanent` is absent and `--ttl` is set → renew `expires_at` to `now + ttl_flag`.  Write state.
+   - Otherwise → renew `expires_at` to `now + default_ttl` (always resets the window, regardless of remaining time). Write state.
+   - Print port to stdout. Release lock. Exit `0`.
+5. If `app+id` had an expired lease (captured previous port in step 3) → attempt to reclaim that port:
    - Reclaim succeeds if: (a) no other **active** lease (any `app+id`) holds that port number, **and** (b) `port.IsInUse(p)` returns false.
+   - If reclaim succeeds → assign, write state, release lock. Print port and exit `0`.
    - If reclaim fails → fall through to scan.
-5. Scan `[port_min, port_max]` in ascending order; for each candidate port, skip if:
-   - Any active lease holds it, **or**
-   - `port.IsInUse(p)` returns true (attempts `net.Listen("tcp", ":p")`; immediately closes on success).
-6. Assign first available port; write state; release lock.
+6. Scan `[port_min, port_max]` in ascending order; for each candidate, skip if any active lease holds it **or** `port.IsInUse(p)` is true (`net.Listen("tcp", ":p")`, immediately closes on success).
+7. Assign first available port; write state; release lock.
    **Note:** There is an inherent TOCTOU window between the socket probe and the lease write; another process could bind the probed port in that gap. This is acceptable for local dev use.
-7. **stdout:** bare integer port number: `3002`
-8. **stderr:** `leased doctor-boe/web → 3002 (expires 2026-03-20 14:32)` or `(permanent)` (suppressed with `-q`).
+8. **stdout:** bare integer port number: `3002`
+9. **stderr:** `leased doctor-boe/web → 3002 (expires 2026-03-20 14:32)` or `(permanent)` (suppressed with `-q`).
 
 **Errors:**
-- No ports available → stderr: `error: no available ports in range 3000–9999` + exit `1`.
+- No ports available in `[port_min, port_max]` → stderr: `error: no available ports in range 3000–9999` + exit `1`.
+- IO error → stderr: descriptive message + exit `1`.
 
 #### `portos release`
 
@@ -151,7 +160,7 @@ portos release --app <name> --id <id>
 
 Removes the lease for `app+id` immediately, regardless of whether it is permanent or expiring. No extra flag required for permanent leases. Idempotent — no error if lease not found.
 
-Missing `--app` or `--id` → exit `2` with usage message on stderr.
+Missing `--app` or `--id` → exit `2` with usage message on stderr. IO error → exit `1`.
 
 - **stdout:** nothing
 - **stderr:** `released doctor-boe/web (port 3002)` (suppressed with `-q`; silent if lease was not found)
@@ -164,7 +173,9 @@ portos list [--json] [--plain] [--expired]
 
 By default, **expired leases are hidden**. Use `--expired` to include them. `--expired` applies to all output formats (`--json`, `--plain`, and default table).
 
-All output (table, `--plain`, `--json`) goes to **stdout**.
+All output (table, `--plain`, `--json`) goes to **stdout**. `portos list` never writes to stderr in normal operation; `-q` has no effect on it.
+
+Rows are sorted by `app` ascending, then `id` ascending. This order is stable and guaranteed across all output formats.
 
 | Flag | Notes |
 |---|---|
@@ -205,6 +216,7 @@ doctor-boe	db	5434	permanent
 
 Remove all expired leases. `gc` accepted as alias.
 
+- **stdout:** nothing.
 - **stderr:** `pruned 2 expired leases` (silent if 0, suppressed with `-q`).
 - No `--json` or structured output. Use `portos list --expired --json` before pruning if a programmatic count is needed.
 - Idempotent. Always exits `0`, even when no leases are pruned.
@@ -215,7 +227,7 @@ Remove all expired leases. `gc` accepted as alias.
 portos completion <shell>   # bash | zsh | fish
 ```
 
-Prints shell completion script to stdout.
+Prints shell completion script to stdout. Unsupported shell name → exit `2` with usage message on stderr.
 
 ```bash
 portos completion zsh > ~/.zsh/completions/_portos
@@ -226,8 +238,8 @@ portos completion zsh > ~/.zsh/completions/_portos
 | Code | Meaning |
 |---|---|
 | `0` | Success |
-| `1` | Runtime error (no port available, IO error, lock timeout after 5s) |
-| `2` | Invalid usage (missing required flag, bad value) |
+| `1` | Runtime error (no port available, IO error, lock timeout after 5s, config invalid) |
+| `2` | Invalid usage (missing required flag, bad value, unsupported shell) |
 
 ### Environment Variables
 
@@ -252,14 +264,17 @@ portos lease --app checkin --id api   # → 3002 (renewed)
 # Upgrade an existing lease to permanent
 portos lease --app checkin --id api --permanent   # → 3002 (now permanent)
 
+# Custom TTL for this call only
+PORT=$(portos lease --app myapp --id worker --ttl 48h)
+
 # Script-friendly: quiet + plain
 portos list --plain --quiet | awk '{print $1, $3}'
 
 # JSON + jq (includes permanent leases, expires_at is null for those)
 portos list --json | jq '.[] | select(.app == "doctor-boe")'
 
-# Show all leases including expired
-portos list --expired
+# Show all leases including expired, as JSON
+portos list --expired --json
 
 # Release on teardown (works for permanent leases too, no extra flag)
 portos release --app checkin --id api
@@ -294,7 +309,7 @@ portos prune
       probe.go       # IsInUse(port int) bool — net.Listen probe
       scan.go        # find next available port in range
     config/
-      config.go      # load config.toml, apply defaults, resolve state dir
+      config.go      # load config.toml, apply defaults, resolve state dir, validate
   go.mod
   go.sum
   Makefile
@@ -311,7 +326,7 @@ All CGO-free. Single static binary.
 
 ## Testing Strategy
 
-- Unit tests for `store.go` (read/write/prune/lock timeout), `scan.go` (port selection logic), `config.go` (defaults + overrides + `PORTOS_STATE_DIR`).
+- Unit tests for `store.go` (read/write/prune, lock timeout, expired-lease reclaim ordering), `scan.go` (port selection logic, range exhaustion), `config.go` (defaults when file absent, `port_min > port_max` validation, `PORTOS_STATE_DIR` resolution).
 - Integration tests using `PORTOS_STATE_DIR` pointed at a temp dir — no mocking of the file system.
-- Port probe tests (`probe.go`) use `net.Listen` on a random port to simulate an in-use port; verify `IsInUse` returns true.
-- Concurrency test: two goroutines calling `portos lease` simultaneously; verify no duplicate port assignment.
+- Port probe tests (`probe.go`): bind a random port with `net.Listen`, verify `IsInUse` returns true; close it, verify false.
+- Concurrency test: launch two separate `exec.Command("portos", "lease", ...)` processes simultaneously; verify no duplicate port assignment and both exit `0` with different ports.
