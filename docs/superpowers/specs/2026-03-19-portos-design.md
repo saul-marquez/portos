@@ -24,10 +24,10 @@
 
 ## Architecture
 
-### State: JSON file + advisory file lock
+### State: YAML file + advisory file lock
 
-- `~/.portos/leases.json` — all lease records.
-- `~/.portos/leases.json.lock` — advisory lock file; held for the duration of any write operation.
+- `~/.portos/leases.yaml` — all lease records.
+- `~/.portos/leases.yaml.lock` — advisory lock file; held for the duration of any write operation.
 - `~/.portos/config.toml` — user configuration.
 
 The state directory is **auto-created** (`mkdir -p`) on first use if it does not exist. This applies to both `~/.portos/` and any `PORTOS_STATE_DIR` path.
@@ -38,27 +38,21 @@ File locking (via `golang.org/x/sys/unix.Flock`) prevents concurrent `portos` in
 
 ### Data Model
 
-```json
-{
-  "leases": [
-    {
-      "app": "doctor-boe",
-      "id": "web",
-      "port": 3003,
-      "permanent": false,
-      "created_at": "2026-03-19T10:00:00Z",
-      "expires_at": "2026-03-20T10:00:00Z"
-    },
-    {
-      "app": "doctor-boe",
-      "id": "db",
-      "port": 5434,
-      "permanent": true,
-      "created_at": "2026-03-19T10:00:00Z",
-      "expires_at": null
-    }
-  ]
-}
+`leases.yaml`:
+```yaml
+leases:
+  - app: doctor-boe
+    id: web
+    port: 3003
+    permanent: false
+    created_at: "2026-03-19T10:00:00Z"
+    expires_at: "2026-03-20T10:00:00Z"
+  - app: doctor-boe
+    id: db
+    port: 5434
+    permanent: true
+    created_at: "2026-03-19T10:00:00Z"
+    expires_at: null
 ```
 
 Fields:
@@ -67,7 +61,7 @@ Fields:
 - `port` — assigned port number
 - `permanent` — if true, `expires_at` is ignored and the lease never auto-expires
 - `created_at` — ISO 8601 UTC
-- `expires_at` — ISO 8601 UTC for expiring leases; JSON `null` (field present, value null) for permanent leases
+- `expires_at` — ISO 8601 UTC for expiring leases; YAML `null` for permanent leases
 
 A lease is considered **expired** when `permanent` is false and the current time is past `expires_at`.
 
@@ -85,7 +79,7 @@ Config validation at startup: if `port_min > port_max`, exit `1` with an error o
 
 ### `PORTOS_STATE_DIR`
 
-Setting `PORTOS_STATE_DIR` relocates **both** `leases.json` and `config.toml` to the specified directory. `~/.portos/config.toml` is not read when this env var is set. This allows full isolation in CI.
+Setting `PORTOS_STATE_DIR` relocates **both** `leases.yaml` and `config.toml` to the specified directory. `~/.portos/config.toml` is not read when this env var is set. This allows full isolation in CI.
 
 **State directory resolution (high → low):** `PORTOS_STATE_DIR` env var → `~/.portos/`
 
@@ -179,7 +173,7 @@ By default, **expired leases are hidden**. Use `--expired` to include them. `--e
 
 All output (table, `--plain`, `--json`) goes to **stdout**. `portos list` never writes to stderr in normal operation; `-q` has no effect on it.
 
-`portos list` acquires a **shared read lock** (`LOCK_SH`) before reading `leases.json` to avoid observing a partial write from a concurrent `portos lease`.
+`portos list` acquires a **shared read lock** (`LOCK_SH`) before reading `leases.yaml` to avoid observing a partial write from a concurrent `portos lease`.
 
 Rows are sorted by `app` ascending, then `id` ascending. This order is stable and guaranteed across all output formats.
 
@@ -251,7 +245,7 @@ portos completion zsh > ~/.zsh/completions/_portos
 
 | Var | Purpose |
 |---|---|
-| `PORTOS_STATE_DIR` | Override `~/.portos/` — relocates both `leases.json` and `config.toml` |
+| `PORTOS_STATE_DIR` | Override `~/.portos/` — relocates both `leases.yaml` and `config.toml` |
 | `NO_COLOR` | Disable color output |
 | `TERM` | `TERM=dumb` disables color output (same effect as `--no-color`) |
 
@@ -309,8 +303,8 @@ portos prune
     completion.go    # portos completion subcommand
   internal/
     lease/
-      store.go       # read/write leases.json with file lock
-      model.go       # Lease struct, JSON marshaling
+      store.go       # read/write leases.yaml with file lock
+      model.go       # Lease struct, YAML marshaling
       gc.go          # prune expired leases
     port/
       probe.go       # IsInUse(port int) bool — net.Listen probe
@@ -326,8 +320,9 @@ portos prune
 
 - `github.com/spf13/cobra` — subcommand routing, flag parsing, completion generation
 - `github.com/BurntSushi/toml` — config parsing
+- `gopkg.in/yaml.v3` — lease file parsing and marshaling
 - `golang.org/x/sys/unix` — `Flock` for file locking
-- Standard library only for everything else (`encoding/json`, `net`, `time`, `os`)
+- Standard library only for everything else (`net`, `time`, `os`)
 
 All CGO-free. Single static binary.
 
