@@ -1124,7 +1124,7 @@ func runDir(t *testing.T, dir string, args ...string) (stdout, stderr string, co
 - [ ] **Step 2: Verify the test file compiles (build will fail since no subcommands yet)**
 
 ```bash
-cd tests/integration && go test -run ^$ . 2>&1 | head -5
+go test -run "^$" ./tests/integration/... 2>&1 | head -5
 ```
 
 Expected: build succeeds (TestMain runs, no tests executed yet)
@@ -1260,7 +1260,7 @@ func TestLeaseReclaimsExpiredPort(t *testing.T) {
 - [ ] **Step 2: Run tests to verify they fail**
 
 ```bash
-cd tests/integration && go test -v -run TestLease .
+go test -v -run TestLease ./tests/integration/...
 ```
 
 Expected: all FAIL (binary has no `lease` subcommand)
@@ -1444,7 +1444,7 @@ func newLease(app, id string, p int, permanent bool, ttl time.Duration) *lease.L
 - [ ] **Step 4: Run tests to verify they pass**
 
 ```bash
-cd tests/integration && go test -v -run TestLease .
+go test -v -run TestLease ./tests/integration/...
 ```
 
 Expected: all PASS
@@ -1517,7 +1517,7 @@ func TestReleaseMissingFlags(t *testing.T) {
 - [ ] **Step 2: Run tests to verify they fail**
 
 ```bash
-cd tests/integration && go test -v -run TestRelease .
+go test -v -run TestRelease ./tests/integration/...
 ```
 
 Expected: FAIL — `release` subcommand unknown
@@ -1605,7 +1605,7 @@ func runRelease(_ *cobra.Command, _ []string) error {
 - [ ] **Step 4: Run tests to verify they pass**
 
 ```bash
-cd tests/integration && go test -v -run TestRelease .
+go test -v -run TestRelease ./tests/integration/...
 ```
 
 Expected: all PASS
@@ -1725,7 +1725,7 @@ func writeFile(t *testing.T, path, content string) {
 - [ ] **Step 2: Run tests to verify they fail**
 
 ```bash
-cd tests/integration && go test -v -run TestList .
+go test -v -run TestList ./tests/integration/...
 ```
 
 Expected: FAIL — `list` subcommand unknown
@@ -1859,27 +1859,15 @@ func printTable(leases []*lease.Lease) error {
 }
 ```
 
-- [ ] **Step 4: Fix the writeFile helper in list_test.go** — replace the placeholder with a proper import and implementation:
-
-```go
-// Replace the writeFile function in list_test.go with:
-func writeFile(t *testing.T, path, content string) {
-	t.Helper()
-	if err := os.WriteFile(path, []byte(content), 0644); err != nil {
-		t.Fatal(err)
-	}
-}
-```
-
-- [ ] **Step 5: Run tests to verify they pass**
+- [ ] **Step 4: Run tests to verify they pass**
 
 ```bash
-cd tests/integration && go test -v -run TestList .
+go test -v -run TestList ./tests/integration/...
 ```
 
 Expected: all PASS
 
-- [ ] **Step 6: Commit**
+- [ ] **Step 5: Commit**
 
 ```bash
 git add cmd/portos/list.go tests/integration/list_test.go
@@ -1956,7 +1944,7 @@ func TestPruneGCAlias(t *testing.T) {
 - [ ] **Step 2: Run tests to verify they fail**
 
 ```bash
-cd tests/integration && go test -v -run TestPrune .
+go test -v -run TestPrune ./tests/integration/...
 ```
 
 Expected: FAIL — `prune` subcommand unknown
@@ -2034,7 +2022,7 @@ func plural(n int, singular, plural string) string {
 - [ ] **Step 4: Run tests to verify they pass**
 
 ```bash
-cd tests/integration && go test -v -run TestPrune .
+go test -v -run TestPrune ./tests/integration/...
 ```
 
 Expected: all PASS
@@ -2188,7 +2176,7 @@ func TestConcurrentLease_NoDuplicatePorts(t *testing.T) {
 - [ ] **Step 2: Run the concurrency test**
 
 ```bash
-cd tests/integration && go test -v -run TestConcurrent -count=5 .
+go test -v -run TestConcurrent -count=5 ./tests/integration/...
 ```
 
 Expected: PASS consistently across 5 runs (no duplicate port assignments)
@@ -2254,6 +2242,6 @@ Expected: `~/.local/bin/portos` found, version printed
 - [ ] **Step 6: Final commit**
 
 ```bash
-git add .
+git add cmd/ tests/
 git commit -m "chore: verified full test suite passes, binary builds and installs"
 ```
