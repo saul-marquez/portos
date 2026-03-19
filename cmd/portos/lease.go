@@ -75,6 +75,7 @@ func runLease(cmd *cobra.Command, _ []string) error {
 
 	store := lease.NewStore(cfg.StateDir)
 	var assignedPort int
+	var assignedExpiresAt time.Time
 
 	err = store.WithLock(func() error {
 		lf, err := store.Load()
@@ -111,12 +112,16 @@ func runLease(cmd *cobra.Command, _ []string) error {
 				} else if !leasePermanent && !l.Permanent {
 					exp := time.Now().UTC().Add(ttl)
 					l.ExpiresAt = &exp
+					assignedExpiresAt = exp
 					if err := store.Save(lf); err != nil {
 						return err
 					}
 				}
 				// permanent→permanent: skip write (no-op)
 				assignedPort = l.Port
+				if !leasePermanent && l.ExpiresAt != nil {
+					assignedExpiresAt = *l.ExpiresAt
+				}
 				return nil
 			}
 		}
@@ -132,6 +137,9 @@ func runLease(cmd *cobra.Command, _ []string) error {
 			}
 			if !held && !port.IsInUse(prevPort) {
 				assignedPort = prevPort
+				if !leasePermanent {
+					assignedExpiresAt = time.Now().UTC().Add(ttl)
+				}
 				lf.Leases = append(lf.Leases, newLease(leaseApp, leaseID, prevPort, leasePermanent, ttl))
 				return store.Save(lf)
 			}
@@ -143,6 +151,9 @@ func runLease(cmd *cobra.Command, _ []string) error {
 			return fmt.Errorf("no available ports in range %d–%d", cfg.PortMin, cfg.PortMax)
 		}
 		assignedPort = p
+		if !leasePermanent {
+			assignedExpiresAt = time.Now().UTC().Add(ttl)
+		}
 		lf.Leases = append(lf.Leases, newLease(leaseApp, leaseID, p, leasePermanent, ttl))
 		return store.Save(lf)
 	})
@@ -153,9 +164,9 @@ func runLease(cmd *cobra.Command, _ []string) error {
 
 	fmt.Println(assignedPort)
 	if leasePermanent {
-		logf("leased %s/%s -> %d (permanent)", leaseApp, leaseID, assignedPort)
+		logf("leased %s/%s → %d (permanent)", leaseApp, leaseID, assignedPort)
 	} else {
-		logf("leased %s/%s -> %d", leaseApp, leaseID, assignedPort)
+		logf("leased %s/%s → %d (expires %s)", leaseApp, leaseID, assignedPort, assignedExpiresAt.Local().Format("2006-01-02 15:04"))
 	}
 	return nil
 }
