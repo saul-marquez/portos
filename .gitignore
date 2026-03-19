@@ -1,0 +1,6 @@
+# Build output
+/portos
+
+# State files (local dev)
+*.db
+*.lock
