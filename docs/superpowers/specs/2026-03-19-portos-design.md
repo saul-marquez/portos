@@ -106,7 +106,9 @@ portos [global flags] <subcommand> [flags]
 ```
 -h, --help        Show help
     --version     Print version to stdout, format: `portos 0.1.0`
-                  Version injected via `-ldflags "-X main.version=..."` at build time.
+                  Version injected at build time via:
+                  `-ldflags "-X 'github.com/saul-marquez/portos/cmd/portos.version=0.1.0'"`
+                  (package path matches wherever the `version` var is declared in main.go)
 -q, --quiet       Suppress informational stderr output (errors still show)
     --no-color    Disable color (also: NO_COLOR env var, TERM=dumb)
 ```
@@ -124,19 +126,19 @@ portos lease --app <name> --id <id> [--permanent] [--ttl <duration>]
 | `--app` | string | yes | App name. Pattern: `[a-zA-Z0-9_-]+`, max 64 chars |
 | `--id` | string | yes | Service ID within app. Same pattern/limit as `--app` |
 | `--permanent` | bool | no | No expiry. Overrides `--ttl` if both are given |
-| `--ttl` | duration | no | Override `default_ttl` for this call (e.g. `--ttl 48h`). Must be > 0; `--ttl 0` or negative → exit `2`. Ignored when `--permanent` is set |
+| `--ttl` | duration | no | Override `default_ttl` for this call (e.g. `--ttl 48h`). Must be > 0; `--ttl 0` or negative → exit `2`. Validated only when `--permanent` is absent — if `--permanent` is set, `--ttl` is silently ignored before validation. |
 
 Missing or invalid `--app`/`--id` → exit `2` with usage message on stderr.
 
 **Algorithm:**
 1. Resolve state dir; auto-create if missing. Load and validate config.
 2. Acquire file lock (timeout 5s).
-3. Load leases. **Before pruning**, capture the previous port of the `app+id` pair if it exists (needed for reclaim in step 5). Then prune all expired leases. If any leases were pruned, write state to disk.
+3. Load leases. **Before pruning**, capture the previous port of the `app+id` pair if it exists (needed for reclaim in step 5). Then prune all expired leases from **all** `app+id` pairs (their ports re-enter the available pool immediately). If any leases were pruned, write state to disk.
 4. If `app+id` has a live lease (was not pruned in step 3):
    - If `--permanent` is set and lease is not yet permanent → upgrade: set `permanent=true`, `expires_at=null`. Write state.
    - If `--permanent` is absent and lease is already permanent → no-op; **skip write**.
    - If `--permanent` is absent and `--ttl` is set → renew `expires_at` to `now + ttl_flag`.  Write state.
-   - Otherwise → renew `expires_at` to `now + default_ttl` (always resets the window, regardless of remaining time). Write state.
+   - Otherwise → renew `expires_at` to `now + default_ttl` (always resets the window, regardless of remaining time). Write state. This means repeated calls always produce a disk write; this is intentional.
    - Print port to stdout. Release lock. Exit `0`.
 5. If `app+id` had an expired lease (captured previous port in step 3) → attempt to reclaim that port:
    - Reclaim succeeds if: (a) no other **active** lease (any `app+id`) holds that port number, **and** (b) `port.IsInUse(p)` returns false.
@@ -158,9 +160,11 @@ Missing or invalid `--app`/`--id` → exit `2` with usage message on stderr.
 portos release --app <name> --id <id>
 ```
 
-Removes the lease for `app+id` immediately, regardless of whether it is permanent or expiring. No extra flag required for permanent leases. Idempotent — no error if lease not found.
+Removes the lease for `app+id` immediately, regardless of whether it is permanent or expiring. No extra flag required for permanent leases. Idempotent — no error if lease not found. **Does not prune other expired leases** — that is the job of `prune` or `lease`.
 
 Missing `--app` or `--id` → exit `2` with usage message on stderr. IO error → exit `1`.
+
+Acquires the file lock (same as `lease`).
 
 - **stdout:** nothing
 - **stderr:** `released doctor-boe/web (port 3002)` (suppressed with `-q`; silent if lease was not found)
@@ -174,6 +178,8 @@ portos list [--json] [--plain] [--expired]
 By default, **expired leases are hidden**. Use `--expired` to include them. `--expired` applies to all output formats (`--json`, `--plain`, and default table).
 
 All output (table, `--plain`, `--json`) goes to **stdout**. `portos list` never writes to stderr in normal operation; `-q` has no effect on it.
+
+`portos list` acquires a **shared read lock** (`LOCK_SH`) before reading `leases.json` to avoid observing a partial write from a concurrent `portos lease`.
 
 Rows are sorted by `app` ascending, then `id` ascending. This order is stable and guaranteed across all output formats.
 
@@ -198,7 +204,7 @@ doctor-boe    db        5434   permanent
 secondbrain   web       3000   2026-03-20 09:11 (EXPIRED)
 ```
 
-**`--plain`** (tab-separated; columns always in this order: `app`, `id`, `port`, `expires_at`; order is guaranteed stable):
+**`--plain`** (tab-separated; columns always in this order: `app`, `id`, `port`, `expires_at`; order is guaranteed stable; for expired leases the `expires_at` column shows the raw ISO 8601 timestamp with no additional marker — use `--json` if you need to detect expiry programmatically; the character set restriction on `--app`/`--id` ensures values are always safe as tab-separated columns):
 ```
 doctor-boe	web	3003	2026-03-20T14:32:00Z
 doctor-boe	db	5434	permanent
@@ -214,7 +220,7 @@ doctor-boe	db	5434	permanent
 
 #### `portos prune`
 
-Remove all expired leases. `gc` accepted as alias.
+Remove all expired leases. `gc` accepted as alias. Acquires the exclusive file lock (same as `lease`/`release`).
 
 - **stdout:** nothing.
 - **stderr:** `pruned 2 expired leases` (silent if 0, suppressed with `-q`).
@@ -247,6 +253,7 @@ portos completion zsh > ~/.zsh/completions/_portos
 |---|---|
 | `PORTOS_STATE_DIR` | Override `~/.portos/` — relocates both `leases.json` and `config.toml` |
 | `NO_COLOR` | Disable color output |
+| `TERM` | `TERM=dumb` disables color output (same effect as `--no-color`) |
 
 ## Example Invocations
 
